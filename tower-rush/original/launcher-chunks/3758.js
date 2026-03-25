@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>gx-launcher-client</BucketName><RequestId>61B705A107495C1E:B</RequestId><HostId>qg+nP2tq/vJzEVqkzUdz3ptNH1niY6Xjx2DWuJQ+uICmWEUOhLH9UERgRdtQ0AOQWsDaidd7KV82</HostId><CMReferenceId>MTc3NDQ0NDAwNSBGOC1SMzAxLVU0NC5wcm9kMy5hbXMgMjE3OTA2ODgyNzoyMDc0ODMxMjozMw==</CMReferenceId></Error>
