@@ -20,7 +20,7 @@ export function useGameActions() {
   const bet = useAppSelector((s) => s.game.playerInfo.bet);
   const gameStatus = useAppSelector((s) => s.game.gameInfo.status);
   const balance = useAppSelector((s) => s.game.playerInfo.balance);
-  const cleanTimerRef = useRef<number>();
+  const cleanTimerRef = useRef<number>(0);
 
   const handleAddStake = useCallback(() => {
     if (gameStatus !== 'START' || bet > balance) return;
@@ -81,7 +81,8 @@ export function useGameActions() {
       } else {
         soundService.play('floorDrop');
       }
-      dispatch(setIsReadyThrowFloor(true));
+      // Don't set isReadyThrowFloor here — the rope drop animation's 50% progress
+      // callback in TowerPhysics controls when the next build click is allowed
     }
   }, [dispatch, gameStatus]);
 

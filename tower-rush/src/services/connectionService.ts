@@ -11,10 +11,8 @@ import {
   setLeadersCurrent,
   setLeadersDaily,
   setLeadersMonthly,
-  addHistoryTicket,
   setBonusWheelWinIndex,
   setTempleBonusActive,
-  setCheckHash,
 } from '../store/gameSlice';
 
 class ConnectionService {
@@ -70,8 +68,10 @@ class ConnectionService {
       }
       store.dispatch(
         addStake({
-          floorData: data.floorData,
-          coefficients: data.coefficients,
+          floorsInfo: data.floorsInfo,
+          isFinished: data.isFinished,
+          winCoefficient: data.winCoefficient,
+          balance: data.balance,
         })
       );
       store.dispatch(setBalance(data.balance));
@@ -85,8 +85,10 @@ class ConnectionService {
       }
       store.dispatch(
         step({
-          floorData: data.floorData,
-          coefficient: data.coefficient,
+          floorsInfo: data.floorsInfo,
+          isFinished: data.isFinished,
+          winCoefficient: data.winCoefficient,
+          bonusType: data.bonusType ?? null,
         })
       );
     });
@@ -95,7 +97,6 @@ class ConnectionService {
     this.connection.on('FinishGame', (data) => {
       store.dispatch(
         setFinishGameState({
-          status: 'FINISH',
           win: data.win,
           winCoefficient: data.winCoefficient,
           balance: data.balance,
@@ -115,17 +116,6 @@ class ConnectionService {
       if (data.current) store.dispatch(setLeadersCurrent(data.current));
       if (data.daily) store.dispatch(setLeadersDaily(data.daily));
       if (data.monthly) store.dispatch(setLeadersMonthly(data.monthly));
-    });
-
-    // Check hash for provable fairness
-    this.connection.on('CheckHash', (data) => {
-      store.dispatch(
-        setCheckHash({
-          checkHash: data.checkHash,
-          salt: data.salt,
-          word: data.word,
-        })
-      );
     });
 
     // Reconnection handling

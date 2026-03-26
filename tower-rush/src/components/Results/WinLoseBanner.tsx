@@ -26,7 +26,6 @@ const LoseBox = styled.div`
 
 const LoseTitle = styled.div`
   font: 2.5em var(--mainFontBold);
-  text-transform: uppercase;
   color: #fff;
   text-shadow: 0 1px 0.125em rgba(0, 0, 0, 0.24);
   transform: rotate(3.2deg);
@@ -175,7 +174,7 @@ export default function WinLoseBanner() {
 
   return (
     <LoseBox>
-      <LoseTitle>LOSE</LoseTitle>
+      <LoseTitle>OOPs</LoseTitle>
     </LoseBox>
   );
 }

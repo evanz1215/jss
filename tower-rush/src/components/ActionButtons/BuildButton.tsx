@@ -8,7 +8,7 @@ const scrollLines = keyframes`
 `;
 
 const ButtonWrapper = styled.div`
-  flex: 0 0 50%;
+  flex: 0 0 10em;
   display: flex;
 `;
 
@@ -82,7 +82,7 @@ export default function BuildButton() {
     <ButtonWrapper>
       <Button onClick={handleClick} disabled={!canAct} $disabled={!canAct} data-testid="b-btn">
         <AnimatedLines />
-        <Label>{isStart ? '建造' : '建造'}</Label>
+        <Label>{isStart ? '開始' : '建造'}</Label>
       </Button>
     </ButtonWrapper>
   );

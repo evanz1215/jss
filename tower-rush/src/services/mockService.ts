@@ -47,7 +47,6 @@ function shouldCrash(floorIndex: number): boolean {
 let currentGameId = '';
 let floorIndex = 0;
 let currentCoefficient = 1;
-let isFinished = false;
 let currentBet = 0;
 
 export const MOCK_PARTNER_CONFIG: PartnerConfig = {
@@ -92,7 +91,7 @@ export function generatePlayerBets(count = 15): PlayerBet[] {
 
 // ===== Generate Fake Leaders =====
 export function generateLeaders(count = 10): LeaderEntry[] {
-  return Array.from({ length: count }, (_, i) => ({
+  return Array.from({ length: count }, () => ({
     playerId: `p_${randInt(1000, 9999)}`,
     playerName: pick(PLAYER_NAMES),
     amount: +(rand(100, 50000)).toFixed(2),
@@ -156,7 +155,6 @@ export const mockApi = {
     currentGameId = `game_${Date.now()}`;
     floorIndex = 0;
     currentCoefficient = 1;
-    isFinished = false;
     currentBet = betAmount;
 
     const odd = generateFloorCoefficient(0);
@@ -192,8 +190,6 @@ export const mockApi = {
       currentCoefficient = odd;
     }
 
-    isFinished = crashed;
-
     const floorInfo: FloorInfo = {
       odd,
       floorType: randInt(1, 5),
@@ -216,7 +212,6 @@ export const mockApi = {
 
   cashout() {
     const win = +(currentBet * currentCoefficient).toFixed(2);
-    isFinished = true;
     return {
       gameId: currentGameId,
       win,

@@ -27,12 +27,12 @@ export function getTowerDimensions(xe: number): Record<string, TowerDimension> {
 // Bonus floor type names
 export const BONUS_TYPE_NAMES = ['frozen', 'temple', 'triple'] as const;
 
-export enum BonusType {
-  FROZEN = 0,
-  TEMPLE = 1,
-  TRIPLE = 2,
-  FROZEN_TEMPLE = 3,
-}
+export const BonusType = {
+  FROZEN: 0,
+  TEMPLE: 1,
+  TRIPLE: 2,
+  FROZEN_TEMPLE: 3,
+} as const;
 
 // ===== Floor Data =====
 export interface FloorInfo {
@@ -188,11 +188,11 @@ export const ANIM = {
 export const BIG_WIN_THRESHOLD = 5;
 
 // ===== Validation Error Codes =====
-export enum ValidationError {
-  MIN_BET = 2,
-  MAX_BET = 12,
-  FREE_BET = 27,
-}
+export const ValidationError = {
+  MIN_BET: 2,
+  MAX_BET: 12,
+  FREE_BET: 27,
+} as const;
 
 // ===== Root Game State =====
 export interface GameState {

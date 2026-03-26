@@ -43,7 +43,15 @@ export class TowerPhysics {
   // Swing state
   private swingDirection = false;
   private swingAnimFrame: number | null = null;
-  private isDropping = false;
+
+  // Hanging state: true while floor is on rope (prevents collision handling)
+  private isHanging = false;
+
+  // Post-collision correction state
+  private isCorrectingSuccess = false;
+  private isCorrectingFailure = false;
+  private failureDirection: 'left' | 'right' = 'right';
+  private hasShaken = false;
 
   // Layout
   private readonly groundY: number;
@@ -51,7 +59,6 @@ export class TowerPhysics {
   private readonly basisX: number;
   private readonly xStart: number;
   private readonly xEnd: number;
-  private readonly hookY = -95;
   private readonly towerWidth: number;
   private readonly towerHeight: number;
 
@@ -82,6 +89,7 @@ export class TowerPhysics {
 
     this.setupStaticBodies();
     this.setupCollisionEvents();
+    this.setupBeforeUpdate();
   }
 
   private setupStaticBodies() {
@@ -116,47 +124,134 @@ export class TowerPhysics {
     Events.on(this.engine, 'collisionStart', (event) => {
       for (const pair of event.pairs) {
         const { bodyA, bodyB } = pair;
-        if (!this.currentFloor || this.currentFloor.outcome !== null) continue;
+        if (!this.currentFloor) continue;
+        // Skip if already in correction mode
+        if (this.isCorrectingSuccess || this.isCorrectingFailure) continue;
 
         const floorBody = this.currentFloor.body;
         if (bodyA !== floorBody && bodyB !== floorBody) continue;
         const other = bodyA === floorBody ? bodyB : bodyA;
 
         if (other.label === 'deadLine') {
-          this.currentFloor.outcome = 'failure';
-          this.callbacks.onFloorFailed(this.currentFloor.index);
+          // DeadLine sensor = immediate failure
+          if (!this.isCorrectingFailure) {
+            this.currentFloor.outcome = 'failure';
+            this.callbacks.onFloorFailed(this.currentFloor.index);
+          }
           return;
         }
 
         if (other.label === 'ground' || other.label === 'basis-tower' || other.label === 'tower') {
-          this.handleFloorContact();
+          if (!this.isHanging) {
+            this.handleFloorContact();
+          }
         }
       }
     });
   }
 
+  /** Per-frame physics update for gradual angle/position correction (doc 11) */
+  private setupBeforeUpdate() {
+    Events.on(this.engine, 'beforeUpdate', () => {
+      if (!this.currentFloor) return;
+      const body = this.currentFloor.body;
+
+      // Success correction: gradual angle fix + horizontal push toward center
+      if (this.isCorrectingSuccess) {
+        // 10% angle correction per frame toward 0° (doc 11)
+        const angle = body.angle;
+        const correction = 0.1 * Math.abs(angle) * (angle > 0 ? -1 : 1);
+        Body.setAngle(body, angle + correction);
+
+        // Horizontal push toward tower center (basisX)
+        const offset = this.basisX - body.position.x;
+        const mobileRatio = this.config.isMobile ? 0.75 : 1;
+        let vx: number;
+        if (Math.abs(0.1 * offset) > 2.5) {
+          vx = 3 * (offset > 0 ? 1 : -1) * mobileRatio; // capped speed 3
+        } else {
+          vx = 0.1 * offset; // 10% of offset
+        }
+        Body.setVelocity(body, { x: vx, y: body.velocity.y });
+
+        // Check if angle is within tolerance → snap and lock
+        const angleDeg = ((180 / Math.PI) * body.angle) % 360;
+        if (angleDeg > -PHYSICS_CONFIG.angleToleranceDeg && angleDeg < PHYSICS_CONFIG.angleToleranceDeg) {
+          // Snap position onto previous body/basis
+          const prevBody = this.floors.length > 0
+            ? this.floors[this.floors.length - 1].body
+            : this.basisTower;
+          const prevH = prevBody.bounds.max.y - prevBody.bounds.min.y;
+          const bodyH = body.bounds.max.y - body.bounds.min.y;
+          Body.setPosition(body, { x: body.position.x, y: prevBody.position.y - (prevH + bodyH) / 2 });
+          Body.setAngle(body, 0);
+          Body.setStatic(body, true);
+          Body.setVelocity(body, { x: 0, y: 0 });
+
+          this.currentFloor.outcome = 'success';
+          this.isCorrectingSuccess = false;
+          this.floors.push(this.currentFloor);
+
+          if (!this.hasShaken) {
+            this.hasShaken = true;
+            this.callbacks.onShake();
+          }
+          this.callbacks.onFloorLanded(this.currentFloor.index, true);
+          this.currentFloor = null;
+        }
+      }
+
+      // Failure correction: push block off the tower (doc 11)
+      if (this.isCorrectingFailure) {
+        body.friction = 0;
+
+        // Track initial velocity direction
+        if (body.velocity.x > 0) this.failureDirection = 'right';
+        else if (body.velocity.x < 0) this.failureDirection = 'left';
+
+        const dirSign = this.failureDirection === 'right' ? 1 : -1;
+        const gap = Math.abs(body.position.x - this.basisX);
+        const halfWidth = this.towerWidth / 2;
+
+        let vx: number;
+        if (gap > halfWidth) {
+          // Already past center - slow down slightly
+          vx = 2 / (gap / halfWidth) * dirSign;
+        } else {
+          // Still on tower - push off
+          const offset = this.basisX - body.position.x;
+          vx = offset / 100 + 4 * dirSign;
+        }
+        Body.setVelocity(body, { x: vx, y: body.velocity.y });
+      }
+    });
+  }
+
   private handleFloorContact() {
-    if (!this.currentFloor || this.currentFloor.outcome !== null) return;
+    if (!this.currentFloor) return;
+    if (this.isCorrectingSuccess || this.isCorrectingFailure) return;
 
     const body = this.currentFloor.body;
-    const angleDeg = ((180 / Math.PI) * body.angle) % 360;
 
-    if (angleDeg > -PHYSICS_CONFIG.angleToleranceDeg && angleDeg < PHYSICS_CONFIG.angleToleranceDeg) {
-      // Success - snap to position
-      this.currentFloor.outcome = 'success';
-      Body.setStatic(body, true);
-      Body.setAngle(body, 0);
-      Body.setVelocity(body, { x: 0, y: 0 });
+    // Outcome is pre-determined by server (doc 08, 11)
+    // The FloorBody.outcome was set to null when created; the floorData has the actual outcome.
+    // We use the floorInfo to check: if the createHangingFloor was called with a 'failure' outcome,
+    // the body._serverOutcome will tell us.
+    const serverOutcome = (body as any)._serverOutcome as 'success' | 'failure' | null;
 
-      this.floors.push(this.currentFloor);
-      this.callbacks.onShake();
-      this.callbacks.onFloorLanded(this.currentFloor.index, true);
-      this.currentFloor = null;
-    } else {
-      // Failure - bad angle
-      this.currentFloor.outcome = 'failure';
+    if (serverOutcome === 'failure') {
+      // Start failure correction (push off tower)
+      this.isCorrectingFailure = true;
+      body.friction = 0;
+      this.failureDirection = body.velocity.x >= 0 ? 'right' : 'left';
       this.callbacks.onFloorLanded(this.currentFloor.index, false);
-      this.currentFloor = null;
+    } else {
+      // Start success correction (gradual angle fix)
+      this.isCorrectingSuccess = true;
+      this.hasShaken = false;
+      // Shake immediately on first contact
+      this.hasShaken = true;
+      this.callbacks.onShake();
     }
   }
 
@@ -172,6 +267,8 @@ export class TowerPhysics {
   /** Create a hanging floor block */
   createHangingFloor(floorIndex: number, floorInfo: FloorInfo, outcome: 'success' | 'failure' | null) {
     this.stopSwing();
+    this.isCorrectingSuccess = false;
+    this.isCorrectingFailure = false;
 
     // Clean up any existing hanging floor (e.g. idle demo)
     if (this.currentFloor) {
@@ -181,35 +278,42 @@ export class TowerPhysics {
     if (this.constraintA) { World.remove(this.world, this.constraintA); this.constraintA = null; }
     if (this.constraintB) { World.remove(this.world, this.constraintB); this.constraintB = null; }
 
-    const dim = this.getFloorDimensions(floorInfo);
-    const stackHeight = this.floors.length * 40;
     const yStart = -200 * this.xe;
     const startX = this.basisX;
 
-    const body = Bodies.rectangle(startX, yStart, dim.width, dim.height, {
+    // Use uniform physics body size (140×175) regardless of sprite type (doc 2.26)
+    const bodyW = this.towerWidth;
+    const bodyH = this.towerHeight;
+
+    const body = Bodies.rectangle(startX, yStart, bodyW, bodyH, {
       friction: PHYSICS_CONFIG.towerFriction,
       restitution: PHYSICS_CONFIG.towerRestitution,
       frictionAir: PHYSICS_CONFIG.towerFrictionAir,
       label: 'tower',
     });
 
-    this.currentFloor = { body, index: floorIndex, outcome: null, floorInfo };
+    // Store server-determined outcome on body for collision handler
+    (body as any)._serverOutcome = outcome;
 
-    // Dual rope constraints
+    this.currentFloor = { body, index: floorIndex, outcome: null, floorInfo };
+    this.isHanging = true; // Prevent collision handling while on rope
+
+    // Dual rope constraints (V-shape: left-top and right-top to same world anchor)
     const pointBY = yStart - 35 * this.xe;
     this.constraintA = Constraint.create({
       bodyA: body,
       stiffness: PHYSICS_CONFIG.constraintStiffness,
-      pointA: { x: -dim.width / 2, y: -dim.height / 2 },
+      pointA: { x: -bodyW / 2, y: -bodyH / 2 },
       pointB: { x: startX, y: pointBY },
     });
     this.constraintB = Constraint.create({
       bodyA: body,
       stiffness: PHYSICS_CONFIG.constraintStiffness,
-      pointA: { x: dim.width / 2, y: -dim.height / 2 },
+      pointA: { x: bodyW / 2, y: -bodyH / 2 },
       pointB: { x: startX, y: pointBY },
     });
 
+    // Mobile: explicit rope length; Desktop: auto-calculated from initial positions
     if (this.config.isMobile) {
       this.constraintA.length = PHYSICS_CONFIG.mobileRopeLength;
       this.constraintB.length = PHYSICS_CONFIG.mobileRopeLength;
@@ -218,30 +322,36 @@ export class TowerPhysics {
     World.add(this.world, [body, this.constraintA, this.constraintB]);
 
     // Start rope drop animation then swing
-    this.animateRopeDrop(stackHeight, pointBY, () => {
-      if (outcome === 'failure') {
-        // Server says this floor will fail, let physics play out
-        return;
-      }
+    this.animateRopeDrop(pointBY, () => {
       this.startSwing();
     });
   }
 
-  private animateRopeDrop(_stackHeight: number, startY: number, onComplete: () => void) {
+  private ropeReadyFired = false;
+  private onRopeReady: (() => void) | null = null;
+
+  private animateRopeDrop(startY: number, onComplete: () => void) {
     // Original: swayingTower.y = 50 * xe (hook anchor rests near top of screen)
     const targetY = 50 * this.xe;
     const duration = PHYSICS_CONFIG.dropDuration;
     const startTime = performance.now();
+    this.ropeReadyFired = false;
 
     const animate = () => {
       const elapsed = performance.now() - startTime;
       const t = Math.min(elapsed / duration, 1);
-      // Quadratic InOut easing
+      // Quadratic InOut easing: t < 0.5 ? 2*t*t : -1 + (4-2t)*t
       const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
       const y = startY + (targetY - startY) * eased;
 
       if (this.constraintA) this.constraintA.pointB.y = y;
       if (this.constraintB) this.constraintB.pointB.y = y;
+
+      // Fire ready callback at 50% progress (user can click build again)
+      if (!this.ropeReadyFired && t >= 0.5) {
+        this.ropeReadyFired = true;
+        this.onRopeReady?.();
+      }
 
       if (t < 1) {
         requestAnimationFrame(animate);
@@ -256,22 +366,32 @@ export class TowerPhysics {
     const swingTime = this.config.isMobile
       ? PHYSICS_CONFIG.swingTimeMobile
       : PHYSICS_CONFIG.swingTimeDesktop;
+    // Random initial direction (doc 10)
+    this.swingDirection = Math.random() < 0.5;
 
     const doSwing = () => {
       const targetX = this.swingDirection ? this.xStart : this.xEnd;
       this.swingDirection = !this.swingDirection;
       const startTime = performance.now();
       const startXA = this.constraintA?.pointB.x ?? this.basisX;
+      const startYA = this.constraintA?.pointB.y ?? 50 * this.xe;
+      const bounceAmount = PHYSICS_CONFIG.swingVerticalBounce * this.xe;
 
       const animate = () => {
         if (!this.constraintA || !this.constraintB) return;
         const elapsed = performance.now() - startTime;
         const t = Math.min(elapsed / swingTime, 1);
+        // Quadratic InOut easing
         const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
         const x = startXA + (targetX - startXA) * eased;
 
         this.constraintA.pointB.x = x;
         this.constraintB.pointB.x = x;
+
+        // Vertical bounce: [anchorY + bounce, anchorY] (doc 10)
+        const yBounce = startYA + bounceAmount * Math.sin(t * Math.PI);
+        this.constraintA.pointB.y = yBounce;
+        this.constraintB.pointB.y = yBounce;
 
         if (t < 1 && this.currentFloor) {
           this.swingAnimFrame = requestAnimationFrame(animate);
@@ -295,7 +415,7 @@ export class TowerPhysics {
   dropFloor() {
     if (!this.currentFloor) return;
     this.stopSwing();
-    this.isDropping = true;
+    this.isHanging = false; // Allow collision handling after rope cut
 
     if (this.constraintA) World.remove(this.world, this.constraintA);
     if (this.constraintB) World.remove(this.world, this.constraintB);
@@ -326,9 +446,17 @@ export class TowerPhysics {
     return this.ground;
   }
 
+  /** Set callback for when rope drop reaches 50% (safe to allow next build click) */
+  setOnRopeReady(cb: (() => void) | null) {
+    this.onRopeReady = cb;
+  }
+
   /** Reset all floors */
   reset() {
     this.stopSwing();
+    this.isHanging = false;
+    this.isCorrectingSuccess = false;
+    this.isCorrectingFailure = false;
     for (const f of this.floors) World.remove(this.world, f.body);
     if (this.currentFloor) World.remove(this.world, this.currentFloor.body);
     if (this.constraintA) World.remove(this.world, this.constraintA);
@@ -337,7 +465,8 @@ export class TowerPhysics {
     this.currentFloor = null;
     this.constraintA = null;
     this.constraintB = null;
-    this.isDropping = false;
+    // Undo accumulated physics translation
+    this.translateWorld(0);
   }
 
   /** Stop and cleanup */
@@ -352,17 +481,19 @@ export class TowerPhysics {
     return this.floors.length;
   }
 
-  /** Translate entire physics world by delta Y (for camera scroll) */
-  private translateOffset = { x: 0, y: 0 };
+  /** Translate entire physics world by absolute Y offset (for camera scroll) */
+  private totalTranslateY = 0;
 
-  translateWorld(deltaY: number) {
-    const dy = deltaY - this.translateOffset.y;
-    Composite.translate(this.engine.world, { x: 0, y: dy });
-    this.translateOffset.y = deltaY;
+  translateWorld(absoluteY: number) {
+    const dy = absoluteY - this.totalTranslateY;
+    if (Math.abs(dy) > 0.01) {
+      Composite.translate(this.engine.world, { x: 0, y: dy });
+      this.totalTranslateY = absoluteY;
+    }
   }
 
   translateWorldComplete() {
-    this.translateOffset = { x: 0, y: 0 };
+    // No-op: totalTranslateY stays accurate for next scroll
   }
 
   getEngine() { return this.engine; }
@@ -370,6 +501,8 @@ export class TowerPhysics {
   /** Create an idle demo floor that swings continuously (for START state) */
   createIdleFloor() {
     this.stopSwing();
+    this.isCorrectingSuccess = false;
+    this.isCorrectingFailure = false;
     if (this.currentFloor) {
       World.remove(this.world, this.currentFloor.body);
       this.currentFloor = null;
@@ -380,14 +513,16 @@ export class TowerPhysics {
     this.constraintB = null;
 
     const floorInfo = { odd: 1.32, floorType: 1, bonusType: null };
-    const dim = this.getFloorDimensions(floorInfo);
     // Same hook Y as game floors after rope drop: 50 * xe
     const hookY = 50 * this.xe;
     const startX = this.basisX;
+    // Use uniform physics body size
+    const bodyW = this.towerWidth;
+    const bodyH = this.towerHeight;
     // Floor body positioned below the hook
-    const bodyY = hookY + dim.height;
+    const bodyY = hookY + bodyH;
 
-    const body = Bodies.rectangle(startX, bodyY, dim.width, dim.height, {
+    const body = Bodies.rectangle(startX, bodyY, bodyW, bodyH, {
       friction: PHYSICS_CONFIG.towerFriction,
       restitution: PHYSICS_CONFIG.towerRestitution,
       frictionAir: PHYSICS_CONFIG.towerFrictionAir,
@@ -399,15 +534,20 @@ export class TowerPhysics {
     this.constraintA = Constraint.create({
       bodyA: body,
       stiffness: PHYSICS_CONFIG.constraintStiffness,
-      pointA: { x: -dim.width / 2, y: -dim.height / 2 },
+      pointA: { x: -bodyW / 2, y: -bodyH / 2 },
       pointB: { x: startX, y: hookY },
     });
     this.constraintB = Constraint.create({
       bodyA: body,
       stiffness: PHYSICS_CONFIG.constraintStiffness,
-      pointA: { x: dim.width / 2, y: -dim.height / 2 },
+      pointA: { x: bodyW / 2, y: -bodyH / 2 },
       pointB: { x: startX, y: hookY },
     });
+
+    if (this.config.isMobile) {
+      this.constraintA.length = PHYSICS_CONFIG.mobileRopeLength;
+      this.constraintB.length = PHYSICS_CONFIG.mobileRopeLength;
+    }
 
     World.add(this.world, [body, this.constraintA, this.constraintB]);
     this.startSwing();

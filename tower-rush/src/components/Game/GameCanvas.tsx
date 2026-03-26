@@ -1,12 +1,13 @@
 import { useRef, useEffect, useCallback } from 'react';
 import styled from 'styled-components';
 import {
-  Application, Assets, Spritesheet, Sprite, Container, Graphics, Texture,
+  Application, Assets, Spritesheet, Sprite, Container, Graphics,
 } from 'pixi.js';
 import { TowerPhysics } from '../../physics/TowerPhysics';
 import { useAppSelector, useAppDispatch } from '../../hooks/useAppStore';
-import { setIsReadyThrowFloor, setGameStatus } from '../../store/gameSlice';
+import { setIsReadyThrowFloor, setGameStatus, cleanData } from '../../store/gameSlice';
 import { soundService } from '../../services/soundService';
+import { ANIM } from '../../types/game';
 
 const CanvasWrapper = styled.div`
   height: 100%;
@@ -38,16 +39,9 @@ const BONUS_FRAME: Record<number, string> = {
   2: 'bonus-triple',
 };
 
-// Tower sprite dimensions (independent of physics body width=140)
-const TOWER_SPRITE_DIMS: Record<string, { w: number; h: number }> = {
-  'tower-1': { w: 191, h: 162 },
-  'tower-2': { w: 150, h: 180 },
-  'tower-3': { w: 141, h: 143 },
-  'tower-4': { w: 145, h: 173 },
-  'tower-5': { w: 143, h: 167 },
-  'bonus-temple': { w: 140, h: 138 },
-  'bonus-triple': { w: 160, h: 153 },
-};
+// Uniform tower body dimensions (must match TowerPhysics: 140×175 * xe)
+const TOWER_BODY_W = 140;
+const TOWER_BODY_H = 175;
 
 export default function GameCanvas() {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -71,12 +65,15 @@ export default function GameCanvas() {
   const scrollAnimRef = useRef<number | null>(null);
   const cameraYRef = useRef(0); // accumulated camera scroll offset
 
-  // Camera scroll: move rendering containers (NOT physics)
+  // Camera scroll (doc 14, 19b §2.23):
+  // Translate physics world (moves all bodies down so new floors have room to drop).
+  // Sprites sync from physics positions inside towerComposition — do NOT also move that container
+  // (that would double the offset). Background and clouds move for parallax only.
   const scrollScene = useCallback((scrollAmount: number, toDown: boolean) => {
-    const towerComp = towerCompRef.current;
     const bgContainer = bgContainerRef.current;
     const clouds = cloudsContainerRef.current;
-    if (!towerComp || !bgContainer || !clouds) return;
+    const physics = physicsRef.current;
+    if (!bgContainer || !clouds) return;
 
     if (scrollAnimRef.current) {
       cancelAnimationFrame(scrollAnimRef.current);
@@ -86,8 +83,7 @@ export default function GameCanvas() {
     const duration = toDown ? 2000 : 500;
     const startTime = performance.now();
 
-    // Always read current actual positions as starting point (handles interrupted anims)
-    const fromOffset = towerComp.position.y;
+    const fromOffset = cameraYRef.current;
     const toOffset = toDown ? 0 : fromOffset + scrollAmount;
 
     const animate = () => {
@@ -98,10 +94,13 @@ export default function GameCanvas() {
 
       const currentOffset = fromOffset + (toOffset - fromOffset) * eased;
 
-      // Move tower and background containers by same amount
-      towerComp.position.y = currentOffset;
+      // Translate physics world — bodies move down, keeping stack top near a constant Y
+      if (physics) {
+        physics.translateWorld(currentOffset);
+      }
+
+      // Parallax: background at 100%, clouds at 25% (doc 14)
       bgContainer.position.y = currentOffset;
-      // Clouds parallax: move at 25% rate
       clouds.position.y = currentOffset * 0.25;
 
       if (t < 1) {
@@ -114,39 +113,46 @@ export default function GameCanvas() {
     scrollAnimRef.current = requestAnimationFrame(animate);
   }, []);
 
+  const scheduleCleanup = useCallback(() => {
+    setTimeout(() => {
+      dispatch(cleanData());
+    }, ANIM.finishCleanDelay);
+  }, [dispatch]);
+
   const handleFloorLanded = useCallback(
     (_floorIndex: number, success: boolean) => {
       if (!success) {
         dispatch(setGameStatus('FINISH'));
+        scheduleCleanup();
       } else {
         dispatch(setIsReadyThrowFloor(true));
-        // Scroll scene up by ~80px per floor (half of body height for smooth follow)
-        scrollScene(80, false);
+        // Scroll scene up by full floor height per doc 14
+        scrollScene(TOWER_BODY_H * XE, false);
       }
     },
-    [dispatch, scrollScene]
+    [dispatch, scrollScene, scheduleCleanup]
   );
 
   const handleFloorFailed = useCallback(
     (_floorIndex: number) => {
       soundService.play('floorFail');
       dispatch(setGameStatus('FINISH'));
+      scheduleCleanup();
     },
-    [dispatch]
+    [dispatch, scheduleCleanup]
   );
 
   const handleShake = useCallback(() => {
-    // Shake the scene container (matching original: [5,-5,5,-5,0] over 150ms)
+    // Shake the scene container (CSS transform: [3px, -3px, 2px, -2px, 0] every 30ms per doc)
     const scene = sceneMainRef.current;
     if (!scene) return;
     const origX = scene.position.x;
     const origY = scene.position.y;
-    const values = [5, -5, 5, -5, 0];
-    const step = 150 / values.length;
+    const values = [3, -3, 2, -2, 0];
     values.forEach((v, i) => {
       setTimeout(() => {
         scene.position.set(origX + v, origY + v);
-      }, i * step);
+      }, i * 30);
     });
   }, []);
 
@@ -274,7 +280,6 @@ export default function GameCanvas() {
       sceneMain.addChild(cloudsContainer);
       cloudsContainerRef.current = cloudsContainer;
 
-      const cloudKeys = ['cloud-1', 'cloud-2'];
       const cloudConfigs = [
         { key: 'cloud-1', x: 100, y: -50, scale: 0.4, speed: 0.15 },
         { key: 'cloud-2', x: 600, y: 20, scale: 0.35, speed: -0.1 },
@@ -339,6 +344,11 @@ export default function GameCanvas() {
       physics.start();
       physicsRef.current = physics;
 
+      // Wire up rope-ready callback: at 50% rope drop, allow next build click
+      physics.setOnRopeReady(() => {
+        dispatch(setIsReadyThrowFloor(true));
+      });
+
       // Create idle swinging demo floor
       physics.createIdleFloor();
 
@@ -390,10 +400,9 @@ export default function GameCanvas() {
             sprite.anchor.set(0.5);
             sprite.label = 'tower';
 
-            // Use original sprite dimensions
-            const dims = TOWER_SPRITE_DIMS[texKey] || { w: 191, h: 162 };
-            sprite.width = dims.w * XE;
-            sprite.height = dims.h * XE;
+            // Scale sprite to match uniform physics body size
+            sprite.width = TOWER_BODY_W * XE;
+            sprite.height = TOWER_BODY_H * XE;
 
             // Frozen tint
             if (f.floorInfo.bonusType === 0) {
@@ -492,17 +501,18 @@ export default function GameCanvas() {
     const latest = floorData[floorData.length - 1];
 
     if (isFirstFloor) {
-      // First floor: just create and swing (no drop)
+      // First floor: just create and swing (no drop), play hang sound
       physicsRef.current.createHangingFloor(latest.index, latest.floorInfo, latest.outcome);
+      soundService.play('hang');
     } else {
       // Subsequent floors: drop current floor first, then create new one
       physicsRef.current.dropFloor();
       soundService.play('hang');
 
-      // After a delay for the drop, create the new hanging floor
+      // After a delay for the drop, create the new hanging floor (600ms per doc)
       setTimeout(() => {
         physicsRef.current?.createHangingFloor(latest.index, latest.floorInfo, latest.outcome);
-      }, 800);
+      }, 600);
     }
   }, [floorData]);
 
@@ -521,9 +531,8 @@ export default function GameCanvas() {
       physicsRef.current?.reset();
       prevFloorCountRef.current = 0;
 
-      // Reset camera offset and container positions
+      // Reset camera offset and parallax container positions
       cameraYRef.current = 0;
-      if (towerCompRef.current) towerCompRef.current.position.y = 0;
       if (bgContainerRef.current) bgContainerRef.current.position.y = 0;
       if (cloudsContainerRef.current) cloudsContainerRef.current.position.y = 0;
 

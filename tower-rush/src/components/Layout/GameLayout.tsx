@@ -7,14 +7,6 @@ import RightSidebar from '../Sidebar/RightSidebar';
 import ResultsColumn from '../Results/ResultsColumn';
 import WinLoseBanner from '../Results/WinLoseBanner';
 import { ShieldCheckIcon } from '../Icons/SvgIcons';
-import { useAppSelector } from '../../hooks/useAppStore';
-
-/** Left half: BetControls in START, CashoutButton in MIDDLE */
-function LeftHalf() {
-  const gameStatus = useAppSelector((s) => s.game.gameInfo.status);
-  if (gameStatus === 'MIDDLE') return <CashoutButton />;
-  return <BetControls />;
-}
 
 const AppWrapper = styled.div`
   color: #fff;
@@ -132,6 +124,17 @@ const BetPanelInner = styled.div`
   gap: 0.5em;
 `;
 
+const BetRow = styled.div`
+  display: flex;
+  flex: 1;
+  gap: 0.5em;
+`;
+
+const RightBuild = styled.div`
+  flex: 0 0 auto;
+  display: flex;
+`;
+
 export default function GameLayout() {
   return (
     <AppWrapper>
@@ -159,8 +162,13 @@ export default function GameLayout() {
 
                 <BetPanel>
                   <BetPanelInner>
-                    <LeftHalf />
-                    <BuildButton />
+                    <BetRow>
+                      <BetControls />
+                      <CashoutButton />
+                    </BetRow>
+                    <RightBuild>
+                      <BuildButton />
+                    </RightBuild>
                   </BetPanelInner>
                 </BetPanel>
               </MainContainer>

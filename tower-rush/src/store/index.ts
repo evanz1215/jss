@@ -7,5 +7,8 @@ export const store = configureStore({
   },
 });
 
+// Debug: expose store on window
+(window as any).__STORE__ = store;
+
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
